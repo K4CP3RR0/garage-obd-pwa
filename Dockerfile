@@ -37,6 +37,10 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# Katalog na zdjęcia aut (volume w compose nadpisuje ten mount — na hoście też musi być writable dla nextjs)
+RUN mkdir -p /app/public/uploads/vehicles \
+  && chown -R nextjs:nodejs /app/public/uploads
+
 USER nextjs
 EXPOSE 5555
 

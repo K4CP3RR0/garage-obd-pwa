@@ -44,44 +44,43 @@ export async function createVehicle(
   _prev: CreateVehicleState,
   formData: FormData,
 ): Promise<CreateVehicleState> {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-
-  if (!session) {
-    return { error: "Brak sesji — zaloguj się ponownie" };
-  }
-
-  const parsed = createVehicleSchema.safeParse({
-    modelId: formData.get("modelId"),
-    fuelTypeId: formData.get("fuelTypeId"),
-    productionYear: formData.get("productionYear"),
-    baseOdometerKm: formData.get("baseOdometerKm") || "0",
-    generation: formData.get("generation") || undefined,
-    vin: formData.get("vin") || undefined,
-    engineCode: formData.get("engineCode") || undefined,
-    engineDisplacementCm3: formData.get("engineDisplacementCm3") || undefined,
-  });
-
-  if (!parsed.success) {
-    return {
-      error: "Sprawdź poprawność formularza",
-      fieldErrors: parsed.error.flatten().fieldErrors,
-    };
-  }
-
-  const data = parsed.data;
-
-  const rawImage = formData.get("imageFile");
-  const imageFile = rawImage instanceof File ? rawImage : null;
-  const uploaded = await saveVehicleImage(imageFile);
-  if (uploaded.error) {
-    return { error: uploaded.error };
-  }
-
-  let createdId: string;
-
   try {
+    const session = await auth.api.getSession({
+      headers: await headers(),
+    });
+
+    if (!session) {
+      return { error: "Brak sesji — zaloguj się ponownie" };
+    }
+
+    const parsed = createVehicleSchema.safeParse({
+      modelId: formData.get("modelId"),
+      fuelTypeId: formData.get("fuelTypeId"),
+      productionYear: formData.get("productionYear"),
+      baseOdometerKm: formData.get("baseOdometerKm") || "0",
+      generation: formData.get("generation") || undefined,
+      vin: formData.get("vin") || undefined,
+      engineCode: formData.get("engineCode") || undefined,
+      engineDisplacementCm3:
+        formData.get("engineDisplacementCm3") || undefined,
+    });
+
+    if (!parsed.success) {
+      return {
+        error: "Sprawdź poprawność formularza",
+        fieldErrors: parsed.error.flatten().fieldErrors,
+      };
+    }
+
+    const data = parsed.data;
+
+    const rawImage = formData.get("imageFile");
+    const imageFile = rawImage instanceof File ? rawImage : null;
+    const uploaded = await saveVehicleImage(imageFile);
+    if (uploaded.error) {
+      return { error: uploaded.error };
+    }
+
     const [created] = await db
       .insert(vehicles)
       .values({
@@ -98,14 +97,35 @@ export async function createVehicle(
       })
       .returning({ id: vehicles.id });
 
-    createdId = created.id;
+    if (!created?.id) {
+      return { error: "Nie udało się dodać pojazdu" };
+    }
+
+    
+    redirect(`/vehicles/${created.id}`);
   } catch (err) {
+   
+    if (
+      err &&
+      typeof err === "object" &&
+      "digest" in err &&
+      typeof (err as { digest?: unknown }).digest === "string" &&
+      String((err as { digest: string }).digest).startsWith("NEXT_REDIRECT")
+    ) {
+      throw err;
+    }
+
     const message = err instanceof Error ? err.message : "";
     if (message.includes("vehicles_vin_uq") || message.includes("unique")) {
       return { error: "Ten VIN jest już zajęty" };
     }
+    if (message.includes("image") && message.includes("column")) {
+      return {
+        error:
+          "Baza bez kolumny image — dołóż patch SQL (vehicles.image) na serwerze",
+      };
+    }
+    console.error("[createVehicle]", err);
     return { error: "Nie udało się dodać pojazdu" };
   }
-
-  redirect(`/vehicles/${createdId}`);
 }

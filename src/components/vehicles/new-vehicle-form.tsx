@@ -254,7 +254,7 @@ export function NewVehicleForm({ brands, models, fuels }: Props) {
               onChange={onImageChange}
             />
             <p className="text-xs text-muted-foreground">
-              Opcjonalnie · JPG/PNG/WEBP · max 10 MB · zapisze się samo
+              Opcjonalnie · JPG/PNG/WEBP · max 10 MB.
             </p>
             {imageError ? (
               <p className="text-sm text-destructive">{imageError}</p>

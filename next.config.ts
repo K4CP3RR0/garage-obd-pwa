@@ -5,7 +5,6 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
-    // default Server Actions = 1mb; upload zdjęć auta potrzebuje więcej
     serverActions: {
       bodySizeLimit: "12mb",
     },

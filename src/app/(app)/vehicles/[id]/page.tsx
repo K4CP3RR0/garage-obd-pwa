@@ -123,7 +123,7 @@ export default async function VehicleDetailPage({ params }: Props) {
 
       <div className="flex flex-wrap gap-2">
         <Link
-          href="/import"
+          href={`/import?vehicleId=${vehicle.id}`}
           className={cn(buttonVariants({ variant: "default" }))}
         >
           Import CSV

@@ -7,3 +7,5 @@ services:
       - "5555:5555"
     env_file:
       - .env
+    volumes:
+      - ./data/uploads:/app/public/uploads

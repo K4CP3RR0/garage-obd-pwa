@@ -37,10 +37,24 @@ export async function saveVehicleImage(
   const filename = `${randomUUID()}.${ext}`;
   const dir = path.join(process.cwd(), "public", "uploads", "vehicles");
 
-  await mkdir(dir, { recursive: true });
-
-  const bytes = Buffer.from(await file.arrayBuffer());
-  await writeFile(path.join(dir, filename), bytes);
+  try {
+    await mkdir(dir, { recursive: true });
+    const bytes = Buffer.from(await file.arrayBuffer());
+    await writeFile(path.join(dir, filename), bytes);
+  } catch (err) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? String((err as { code?: string }).code)
+        : "";
+    // Docker: volume ./data/uploads często jako root → USER nextjs dostaje EACCES
+    if (code === "EACCES" || code === "EPERM") {
+      return {
+        error:
+          "Brak uprawnień do zapisu zdjęcia (katalog uploads). Spróbuj bez zdjęcia albo popraw rights na serwerze.",
+      };
+    }
+    return { error: "Nie udało się zapisać zdjęcia na serwerze" };
+  }
 
   return { path: `/uploads/vehicles/${filename}` };
 }
