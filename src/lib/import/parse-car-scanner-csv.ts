@@ -2,7 +2,6 @@ import { parse } from "csv-parse";
 import { Readable } from "stream";
 import { resolvePid, type TelemetryField } from "./pid-map";
 
-
 export type ParsedTelemetryPoint = {
   timestampOffsetMs: number;
   vehicleSpeedKmh?: number;
@@ -27,7 +26,6 @@ export type ParsedSessionAggregates = {
   maxCoolantTempC: number | null;
   avgStftPct: number | null;
   avgLtftPct: number | null;
-  
   secondsStart: number;
   secondsEnd: number;
 };
@@ -35,13 +33,16 @@ export type ParsedSessionAggregates = {
 export type ParseCarScannerResult = {
   points: ParsedTelemetryPoint[];
   aggregates: ParsedSessionAggregates;
-  
   stats: {
     rowsTotal: number;
     rowsMapped: number;
     rowsSkippedUnknownPid: number;
     rowsSkippedBadValue: number;
     uniqueBuckets: number;
+    delimiter: string;
+    headers: string[];
+    /** Przykładowe nierozpoznane PID-y (debug / komunikat błędu). */
+    sampleUnknownPids: string[];
   };
 };
 
@@ -68,26 +69,62 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function stripKey(key: string): string {
+  return key
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "");
+}
+
+/** csv-parse czasem zostawia cudzysłowy / BOM w kluczach — czytamy luźno. */
+function cell(row: Record<string, string>, ...names: string[]): string {
+  const wanted = new Set(names.map((n) => n.toLowerCase()));
+  for (const [k, v] of Object.entries(row)) {
+    if (wanted.has(stripKey(k).toLowerCase())) {
+      return v ?? "";
+    }
+  }
+  return "";
+}
+
+function detectDelimiter(sample: string): ";" | "," {
+  const first = sample.split(/\r?\n/).find((l) => l.trim().length > 0) ?? "";
+  const semis = (first.match(/;/g) ?? []).length;
+  const commas = (first.match(/,/g) ?? []).length;
+  return semis >= commas ? ";" : ",";
+}
+
 /**
  * Parsuje CSV Car Scanner (SECONDS;PID;VALUE;UNITS) do punktów + KPI.
- * Wejście: string, Buffer albo Readable (upload stream).
  */
 export async function parseCarScannerCsv(
   input: string | Buffer | Readable,
 ): Promise<ParseCarScannerResult> {
-  const source =
-    typeof input === "string" || Buffer.isBuffer(input)
-      ? Readable.from([input])
-      : input;
+  let buffer: Buffer;
+  if (Buffer.isBuffer(input)) {
+    buffer = input;
+  } else if (typeof input === "string") {
+    buffer = Buffer.from(input);
+  } else {
+    const chunks: Buffer[] = [];
+    for await (const chunk of input) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    buffer = Buffer.concat(chunks);
+  }
 
-  const parser = source.pipe(
+  const sample = buffer.subarray(0, Math.min(buffer.length, 4096)).toString("utf8");
+  const delimiter = detectDelimiter(sample);
+
+  const parser = Readable.from([buffer]).pipe(
     parse({
       columns: true,
-      delimiter: ";",
+      delimiter,
       relax_column_count: true,
       skip_empty_lines: true,
       trim: true,
       bom: true,
+      relax_quotes: true,
     }),
   );
 
@@ -97,6 +134,8 @@ export async function parseCarScannerCsv(
   const coolants: number[] = [];
   const stfts: number[] = [];
   const ltfts: number[] = [];
+  const unknownPidCounts = new Map<string, number>();
+  let headers: string[] = [];
 
   let rowsTotal = 0;
   let rowsMapped = 0;
@@ -110,10 +149,13 @@ export async function parseCarScannerCsv(
 
   for await (const row of parser as AsyncIterable<Record<string, string>>) {
     rowsTotal += 1;
+    if (headers.length === 0) {
+      headers = Object.keys(row).map(stripKey).filter(Boolean);
+    }
 
-    const seconds = toNumber(row.SECONDS ?? row.seconds ?? "");
-    const pid = (row.PID ?? row.pid ?? "").trim();
-    const value = toNumber(row.VALUE ?? row.value ?? "");
+    const seconds = toNumber(cell(row, "SECONDS", "seconds", "Time", "Czas"));
+    const pid = cell(row, "PID", "pid", "Name", "Nazwa").trim();
+    const value = toNumber(cell(row, "VALUE", "value", "Wartość", "Wartosc"));
 
     if (seconds === null || !pid || value === null) {
       rowsSkippedBadValue += 1;
@@ -126,6 +168,7 @@ export async function parseCarScannerCsv(
     const mapping = resolvePid(pid);
     if (!mapping) {
       rowsSkippedUnknownPid += 1;
+      unknownPidCounts.set(pid, (unknownPidCounts.get(pid) ?? 0) + 1);
       continue;
     }
 
@@ -170,13 +213,20 @@ export async function parseCarScannerCsv(
   }
 
   if (t0 === null) {
-    throw new Error("Pusty lub niepoprawny CSV Car Scanner (brak wierszy SECONDS)");
+    throw new Error(
+      `Pusty/niepoprawny CSV (delimiter='${delimiter}', nagłówki: ${headers.join(" | ") || "brak"})`,
+    );
   }
 
   const durationSeconds = Math.max(0, Math.round(secondsEnd - t0));
   const points = [...buckets.values()].sort(
     (a, b) => a.timestampOffsetMs - b.timestampOffsetMs,
   );
+
+  const sampleUnknownPids = [...unknownPidCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([name]) => name);
 
   const avgFromSamples = mean(speeds);
   const aggregates: ParsedSessionAggregates = {
@@ -206,6 +256,9 @@ export async function parseCarScannerCsv(
       rowsSkippedUnknownPid,
       rowsSkippedBadValue,
       uniqueBuckets: points.length,
+      delimiter,
+      headers,
+      sampleUnknownPids,
     },
   };
 }

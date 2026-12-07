@@ -63,7 +63,14 @@ export async function importCarScannerCsv(
   }
 
   if (parsed.stats.rowsMapped === 0) {
-    return { error: "Brak rozpoznanych PID-ów w pliku" };
+    const hdr = parsed.stats.headers.join(", ") || "?";
+    const sample =
+      parsed.stats.sampleUnknownPids.length > 0
+        ? parsed.stats.sampleUnknownPids.join(" · ")
+        : "(brak nazw PID w wierszach)";
+    return {
+      error: `Brak rozpoznanych PID-ów (delimiter='${parsed.stats.delimiter}', nagłówki: ${hdr}). Widziane PID-y: ${sample}`,
+    };
   }
 
   let saved;
